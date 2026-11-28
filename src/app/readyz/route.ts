@@ -1,10 +1,9 @@
-import { NextResponse } from "next/server";
-import { validateRuntimeConfig } from "@/lib/runtime-config";
-
-export const dynamic = "force-dynamic";
+import { connection, NextResponse } from "next/server";
+import { getRuntimeConfig } from "@/lib/runtime-config";
 
 export async function GET(): Promise<NextResponse> {
-  const result = validateRuntimeConfig(process.env);
+  await connection();
+  const result = getRuntimeConfig();
 
   if (!result.ok) {
     return NextResponse.json(

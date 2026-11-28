@@ -118,3 +118,24 @@ export function validateRuntimeConfig(
     },
   };
 }
+
+let cachedProductionRuntimeConfig: RuntimeConfigValidationResult | null = null;
+
+/**
+ * Returns validated runtime config from `process.env`.
+ * Memoized per-process in production because container env vars are immutable after boot;
+ * uncached in development and test environments so local edits and test mutations apply immediately.
+ */
+export function getRuntimeConfig(): RuntimeConfigValidationResult {
+  if (process.env.NODE_ENV !== "production") {
+    return validateRuntimeConfig(process.env);
+  }
+  if (cachedProductionRuntimeConfig === null) {
+    cachedProductionRuntimeConfig = validateRuntimeConfig(process.env);
+  }
+  return cachedProductionRuntimeConfig;
+}
+
+export function resetRuntimeConfigCache(): void {
+  cachedProductionRuntimeConfig = null;
+}

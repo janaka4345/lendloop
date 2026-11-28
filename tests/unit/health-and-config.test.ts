@@ -1,7 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("next/server", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("next/server")>();
+  return {
+    ...actual,
+    connection: vi.fn(async () => {}),
+  };
+});
+
 import { GET as getHealthz } from "@/app/healthz/route";
 import { GET as getReadyz } from "@/app/readyz/route";
 import { GET as getConfig } from "@/app/api/config/route";
+import { getRuntimeConfig, resetRuntimeConfigCache } from "@/lib/runtime-config";
 
 const VALID_CLERK_PK = `pk_test_${Buffer.from("clerk.lendloop.dev$").toString("base64")}`;
 
@@ -96,5 +106,25 @@ describe("health, readiness, and runtime config endpoints", () => {
     const response = await getConfig();
     expect(response.status).toBe(503);
     expect(response.headers.get("cache-control")).toBe("no-store");
+  });
+
+  it("getRuntimeConfig memoizes in production and stays uncached outside production", () => {
+    resetRuntimeConfigCache();
+    Object.assign(process.env, { ...VALID_ENV, NODE_ENV: "production" });
+
+    const first = getRuntimeConfig();
+    expect(first.ok).toBe(true);
+
+    // Mutating process.env in production returns the memoized instance
+    process.env.APP_ENV = "mutated";
+    const second = getRuntimeConfig();
+    expect(second).toBe(first);
+    expect(second.ok && second.publicConfig.environment).toBe("dev");
+
+    // Resetting cache or running in non-production re-reads process.env
+    resetRuntimeConfigCache();
+    Object.assign(process.env, { ...VALID_ENV, NODE_ENV: "test", APP_ENV: "staging" });
+    const third = getRuntimeConfig();
+    expect(third.ok && third.publicConfig.environment).toBe("staging");
   });
 });

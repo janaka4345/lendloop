@@ -1,10 +1,9 @@
 import type { Metadata } from "next";
-import type { ReactNode } from "react";
+import { connection } from "next/server";
+import { Suspense, type ReactNode } from "react";
 import { AppProviders } from "@/components/providers/app-providers";
-import { validateRuntimeConfig } from "@/lib/runtime-config";
+import { getRuntimeConfig } from "@/lib/runtime-config";
 import "./globals.css";
-
-export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
   title: "LendLoop — Neighborhood Tool Lending",
@@ -12,14 +11,21 @@ export const metadata: Metadata = {
     "Browse available neighborhood tools, coordinate conflict-free borrow dates, and stay on top of returns.",
 };
 
-export default function RootLayout({ children }: { children: ReactNode }) {
-  const validated = validateRuntimeConfig(process.env);
+async function DynamicAppProviders({ children }: { children: ReactNode }) {
+  await connection();
+  const validated = getRuntimeConfig();
   const publicConfig = validated.ok ? validated.publicConfig : null;
 
+  return <AppProviders config={publicConfig}>{children}</AppProviders>;
+}
+
+export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="en">
       <body className="bg-background text-foreground min-h-screen antialiased">
-        <AppProviders config={publicConfig}>{children}</AppProviders>
+        <Suspense fallback={null}>
+          <DynamicAppProviders>{children}</DynamicAppProviders>
+        </Suspense>
       </body>
     </html>
   );

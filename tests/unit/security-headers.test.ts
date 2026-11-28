@@ -1,5 +1,10 @@
-import { describe, expect, it } from "vitest";
-import { buildSecurityHeaders, deriveClerkOrigin } from "@/lib/security-headers";
+import { afterEach, describe, expect, it } from "vitest";
+import {
+  buildSecurityHeaders,
+  deriveClerkOrigin,
+  getSecurityHeaders,
+  resetSecurityHeadersCache,
+} from "@/lib/security-headers";
 
 const VALID_CLERK_PK = `pk_test_${Buffer.from("clerk.lendloop.dev$").toString("base64")}`;
 
@@ -91,5 +96,32 @@ describe("OWASP security headers and runtime-derived CSP", () => {
     expect(csp).toContain("http://127.0.0.1:3210");
     expect(csp).toContain("ws://127.0.0.1:3210");
     expect(csp).not.toContain("sentry.io");
+  });
+
+  const originalEnv = process.env;
+  afterEach(() => {
+    process.env = originalEnv;
+    resetSecurityHeadersCache();
+  });
+
+  it("getSecurityHeaders memoizes separately for HTTP and HTTPS in production", () => {
+    resetSecurityHeadersCache();
+    process.env = {
+      ...originalEnv,
+      NODE_ENV: "production",
+      APP_URL: "http://localhost:3000",
+      CONVEX_URL: "http://127.0.0.1:3210",
+      CLERK_PUBLISHABLE_KEY: VALID_CLERK_PK,
+    };
+
+    const httpFirst = getSecurityHeaders({ isHttpsRequest: false });
+    const httpsFirst = getSecurityHeaders({ isHttpsRequest: true });
+
+    expect(httpFirst["Strict-Transport-Security"]).toBeUndefined();
+    expect(httpsFirst["Strict-Transport-Security"]).toBe("max-age=31536000; includeSubDomains");
+
+    // Subsequent calls in production return the exact cached references
+    expect(getSecurityHeaders({ isHttpsRequest: false })).toBe(httpFirst);
+    expect(getSecurityHeaders({ isHttpsRequest: true })).toBe(httpsFirst);
   });
 });
