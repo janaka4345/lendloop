@@ -37,6 +37,7 @@ import type * as listings_mutations from "../listings/mutations.js";
 import type * as listings_queries from "../listings/queries.js";
 import type * as listings_retention from "../listings/retention.js";
 import type * as listings_seam from "../listings/seam.js";
+import type * as seed from "../seed.js";
 import type * as users_index from "../users/index.js";
 import type * as users_mutations from "../users/mutations.js";
 import type * as users_queries from "../users/queries.js";
@@ -78,6 +79,7 @@ declare const fullApi: ApiFromModules<{
   "listings/queries": typeof listings_queries;
   "listings/retention": typeof listings_retention;
   "listings/seam": typeof listings_seam;
+  seed: typeof seed;
   "users/index": typeof users_index;
   "users/mutations": typeof users_mutations;
   "users/queries": typeof users_queries;

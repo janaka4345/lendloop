@@ -21,6 +21,8 @@
     "test:coverage": "vitest run --project unit --coverage",
     "test:e2e": "playwright test",
     "test:e2e:golden": "playwright test tests/e2e/golden-path.spec.ts",
+    "seed": "convex run seed:seedDatabase",
+    "seed:reset": "convex run seed:resetSeedDatabase",
     "check:workflows": "node scripts/check-workflow-hygiene.mjs",
     "check": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm check:workflows && pnpm test"
   },

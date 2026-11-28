@@ -68,14 +68,22 @@ LendLoop is structured as a **domain-sliced modular monolith** across five verti
    docker compose up --build
    ```
 
-4. **Verify locally (zero public tunnels required):**
+4. **Seed sample data (optional, idempotent):**
+
+   ```bash
+   pnpm seed
+   ```
+
+   Populates 4 demo neighbors, 10 tool `Listing`s with real Unsplash WebP photos stored in Convex `_storage`, 4 sample `Loan`s across lifecycle states, and matching `Audit Log` entries. Re-running `pnpm seed` is a safe no-op; run `pnpm seed:reset` to cleanly replace only seeded records (preserving any real Clerk users). Disabled when `APP_ENV=prod`.
+
+5. **Verify locally (zero public tunnels required):**
    - **App:** `http://localhost:3000` (health: `/healthz`, readiness: `/readyz`, runtime config: `/api/config`)
    - **Mailpit SMTP inbox:** `http://localhost:8025` (inspect real `Loan` notification & `Overdue` reminder emails)
    - **n8n UI:** `http://localhost:5678` (3 workflows auto-imported and Workflows 1 & 2 activated by `n8n-init`)
 
 > **Hot-reload dev alternative:** Run `pnpm dev` alongside `npx convex dev --local` and `docker compose up n8n mailpit`.
 >
-> **Published-digest portability check:** To pull and run an immutable ECR `@sha256:` digest locally with zero rebuild, run `LENDLOOP_IMAGE="<account>.dkr.ecr.us-east-1.amazonaws.com/lendloop-web@sha256:<digest>" docker compose -f docker-compose.yml -f docker-compose.published.yml up --no-build`.
+> **Published-digest portability check:** To pull and run an immutable ECR `@sha256:` digest locally with zero rebuild, run `LENDLOOP_IMAGE="<account>.dkr.ecr.ap-southeast-2.amazonaws.com/lendloop-web@sha256:<digest>" docker compose -f docker-compose.yml -f docker-compose.published.yml up --no-build`.
 
 ## Runtime Environment Variables
 
