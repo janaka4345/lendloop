@@ -1,6 +1,25 @@
 # LendLoop
 
-LendLoop is a neighborhood tool-lending board where neighbors publish `Listing`s with sanitized photos, coordinate conflict-free `Loan`s over UTC calendar dates, and receive automated email notifications and daily `Overdue` reminders via n8n.
+> **Borrow what you need. Lend what you don't.**
+
+LendLoop is a neighborhood tool-lending board built with **Next.js (App Router)**, **TypeScript**, **Clerk**, **Convex**, and **n8n**. Neighbors list tools with sanitized photos, coordinate conflict-free loans over UTC calendar dates, and receive automated transactional notifications and daily overdue reminders powered by n8n.
+
+- **Live Demo:** https://lendloop-dev.orynlabs.site/
+- **Repository:** https://github.com/janaka4345/lendloop
+
+---
+
+## Requirements & Capabilities Overview
+
+| Area                                | Implemented Behavior                                                                                                                                                                                                                                                                                                                                                               | Key Code Paths                                                                                                       |
+| ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| **Public Page**                     | Read-only board of available tools (name, category, sanitized photo — **zero lender personal details**) + Clerk _"Sign in to lend or borrow"_ CTA                                                                                                                                                                                                                                  | `src/app/page.tsx`, `convex/listings/queries.ts`                                                                     |
+| **Authenticated Experience**        | Browse all tools with live availability & category filter; create/edit/archive own listings (name, category, condition, description, sanitized photos); request loans by date range; approve/decline incoming requests (auto-declining overlapping pending requests on approval); mark loans returned; dedicated **My Listings**, **My Requests**, and **Incoming Requests** views | `src/app/listings/`, `src/app/my-listings/`, `src/app/my-requests/`, `src/app/incoming-requests/`, `convex/lending/` |
+| **Roles & RBAC**                    | `user` (own listings & loans only) and `admin` (remove/archive any listing, view all loans, mark a lender as **Trusted Lender**, inspect audit logs) — **enforced authoritatively in Convex functions**, not just in the UI                                                                                                                                                        | `convex/users/`, `convex/admin/`, `src/app/admin/`, `tests/convex/auth-rbac-and-audit.test.ts`                       |
+| **n8n Automation**                  | 3 version-controlled, secret-free workflows: (1) Loan lifecycle notifications, (2) Daily overdue reminders with idempotent Convex write-back, (3) Error handler sending zero-PII ops alerts. Secured bidirectionally with signed short-lived JWTs, service tokens, retries, and deduplication                                                                                      | `n8n/workflows/`, `convex/automation/`, `convex/http.ts`, `docs/n8n-workflows.md`                                    |
+| **Bonus: Live Automation Activity** | Every loan displays its live automation timeline (e.g., notification and reminder delivery status & timestamps)                                                                                                                                                                                                                                                                    | `convex/automation/`, `src/features/lending/`                                                                        |
+
+---
 
 ## Architecture
 
@@ -19,21 +38,42 @@ flowchart LR
 
 LendLoop is structured as a **domain-sliced modular monolith** across five vertical slices (`listings`, `lending`, `users`, `automation`, `audit`) with a zero-dependency pure domain core (`src/domain/`) and ESLint-enforced cross-slice seam boundaries.
 
-### Documentation Map
+```text
+├── convex/                  # Authoritative schema, RBAC guards, mutations/queries, HTTP endpoints, retention crons
+├── n8n/
+│   ├── workflows/           # 3 sanitized, exported n8n workflow JSONs (zero secrets/hardcoded IDs)
+│   └── init/bootstrap.mjs   # Zero-manual-setup Docker Compose bootstrapper for local credentials & activation
+├── src/
+│   ├── app/                 # Next.js App Router pages, BFF image sanitizer (/api/uploads/listing-image), /api/config, /healthz, /readyz
+│   ├── domain/              # Pure TypeScript domain logic (dates, loan transitions, retry backoff, PII redaction)
+│   ├── features/            # Vertical UI slices (listings, lending, admin)
+│   └── lib/                 # Runtime config, CSP/security headers, image sanitization, optional Sentry
+├── docs/                    # n8n guide, AWS runbook, and 6 Architecture Decision Records (ADRs)
+└── tests/                   # Vitest unit tests, convex-test RBAC/lifecycle suite, Playwright E2E (including live n8n -> Mailpit)
+```
 
-- [GLOSSARY.md](GLOSSARY.md) — Canonical ubiquitous language (`User`, `Lender`, `Borrower`, `Admin`, `Trusted Lender`, `Listing`, `Loan`, `Category`, `Condition`, `Availability`, `Overdue`, `Automation Activity`, `Audit Log`).
-- [CODING_STANDARDS.md](CODING_STANDARDS.md) — Judgement-call engineering and security standards.
-- [docs/n8n-workflows.md](docs/n8n-workflows.md) — n8n workflow architecture, credential setup, rotation, and troubleshooting.
-- [docs/aws-setup-runbook.md](docs/aws-setup-runbook.md) — 4-part AWS setup and operations runbook (`ap-southeast-2` ECR, OIDC, Amazon ECS Express Mode, SSM secrets, CloudWatch, Budgets, and zero-rebuild rollback).
-- Architecture Decision Records:
-  - [ADR-0001: Modular Monolith & Convex Seams](docs/adr/0001-modular-monolith-and-convex-seams.md)
-  - [ADR-0002: Convex-Authoritative RBAC & Dual-Path Clerk Sync](docs/adr/0002-convex-authoritative-rbac-and-dual-path-clerk-sync.md)
-  - [ADR-0003: Sanitized Convex `_storage` Image Pipeline](docs/adr/0003-sanitized-convex-storage-image-pipeline.md)
-  - [ADR-0004: Bidirectional n8n JWT & Service-Token Contract](docs/adr/0004-bidirectional-n8n-jwt-and-service-token-contract.md)
-  - [ADR-0005: Build-Once Container & Runtime Configuration](docs/adr/0005-build-once-container-and-runtime-config.md)
-  - [ADR-0006: Lean ECR & App Runner Digest Promotion](docs/adr/0006-lean-ecr-app-runner-digest-promotion.md)
+---
 
-## 5-Minute Local Quick Start
+## n8n Automation & Reliability Design
+
+All three exported workflows live in `n8n/workflows/` and are validated by `pnpm check:workflows` to guarantee zero committed secrets, domains, or real credential IDs:
+
+1. **`n8n/workflows/01-loan-notification.json` (Request & Status Notifications)**
+   - Triggered by Convex on `loan_requested`, `loan_approved`, `loan_declined`, `loan_cancelled`, and `loan_returned`.
+   - Convex signs a **60-second HS256 JWT** (`iss: "convex"`, `aud: "n8n-automation"`, `jti`, `bodySha256`) and sends only the minimal fields required for the email.
+   - n8n verifies the JWT via encrypted `jwtAuth` credentials, recomputes `SHA-256` over the raw body to reject tampering, deduplicates on `jti`, delivers SMTP, and returns a synchronous `Respond to Webhook` status. Convex retries transient `429`/`5xx`/network errors up to **3 attempts** with exponential backoff + ±20% jitter.
+2. **`n8n/workflows/02-overdue-reminders.json` (Daily Overdue Reminders)**
+   - Runs daily at `09:00 UTC`, fetches overdue loans in cursor-paginated batches of 100 from `GET /api/n8n/overdue-loans`, sends at most one reminder per UTC day per loan, and acknowledges back to `POST /api/n8n/overdue-reminders/ack`.
+   - Authenticates with constant-time `X-N8N-Service-Token` (supporting `N8N_SERVICE_TOKEN_PREVIOUS` for zero-downtime rotation) and enforces idempotency via `X-Idempotency-Key: overdue_reminder:<loanId>:<YYYY-MM-DD>` so retries never create duplicate records or emails.
+   - Uses `retryOnFail` (3 tries, 5s wait) and `continueErrorOutput` so a single failing recipient never aborts the rest of the batch.
+3. **`n8n/workflows/03-error-handler.json` (Operational Error Workflow)**
+   - Attached as the error workflow for Workflows 1 & 2; sends a sanitized ops alert containing **zero borrower or lender PII** so failures are always visible and never silent.
+
+See [docs/n8n-workflows.md](docs/n8n-workflows.md) for credential setup, n8n Cloud Starter import steps, and zero-downtime secret rotation.
+
+---
+
+## 5-Minute Local Setup (Docker Compose + n8n + Mailpit)
 
 **Prerequisites:** Node.js 22 (`>=22 <23`), `pnpm` (`>=10`), Docker Desktop / Docker Engine with Compose v2, and a free Clerk dev application (`pk_test_*` and `sk_test_*` keys with a `convex` JWT template enabled).
 
@@ -52,7 +92,7 @@ LendLoop is structured as a **domain-sliced modular monolith** across five verti
    npx convex dev --local
    ```
 
-   In a second shell (or Convex dashboard), set the local Convex deployment variables once:
+   In a second shell (or the Convex dashboard), set the local Convex deployment variables once:
 
    ```bash
    npx convex env set CLERK_JWT_ISSUER_DOMAIN "https://<your-clerk-dev-domain>.clerk.accounts.dev"
@@ -68,6 +108,8 @@ LendLoop is structured as a **domain-sliced modular monolith** across five verti
    docker compose up --build
    ```
 
+   The one-shot `n8n-init` service automatically creates encrypted local credentials, binds all `__REPLACE_ON_IMPORT__` placeholders, imports all 3 workflows, and activates Workflows 1 & 2.
+
 4. **Seed sample data (optional, idempotent):**
 
    ```bash
@@ -78,16 +120,18 @@ LendLoop is structured as a **domain-sliced modular monolith** across five verti
 
 5. **Verify locally (zero public tunnels required):**
    - **App:** `http://localhost:3000` (health: `/healthz`, readiness: `/readyz`, runtime config: `/api/config`)
-   - **Mailpit SMTP inbox:** `http://localhost:8025` (inspect real `Loan` notification & `Overdue` reminder emails)
-   - **n8n UI:** `http://localhost:5678` (3 workflows auto-imported and Workflows 1 & 2 activated by `n8n-init`)
+   - **Mailpit SMTP inbox:** `http://localhost:8025` (inspect real loan notification & overdue reminder emails)
+   - **n8n UI:** `http://localhost:5678` (inspect workflows and executions)
 
 > **Hot-reload dev alternative:** Run `pnpm dev` alongside `npx convex dev --local` and `docker compose up n8n mailpit`.
 >
 > **Published-digest portability check:** To pull and run an immutable ECR `@sha256:` digest locally with zero rebuild, run `LENDLOOP_IMAGE="<account>.dkr.ecr.ap-southeast-2.amazonaws.com/lendloop-web@sha256:<digest>" docker compose -f docker-compose.yml -f docker-compose.published.yml up --no-build`.
 
-## Runtime Environment Variables
+---
 
-LendLoop enforces **zero `NEXT_PUBLIC_*` build-time env baking** (checked by ESLint). The same immutable container image runs in every environment via runtime variables exposed safely to the client through `GET /api/config` (`Cache-Control: no-store`).
+## Environment Variables
+
+LendLoop enforces **zero `NEXT_PUBLIC_*` build-time env baking** (checked by ESLint). The same immutable container image runs across `local`, `dev`, `qa`, `staging`, and `prod`, exposing only safe public settings to the browser at runtime via `GET /api/config` (`Cache-Control: no-store`).
 
 ### Next.js Container (`web`)
 
@@ -122,16 +166,23 @@ LendLoop enforces **zero `NEXT_PUBLIC_*` build-time env baking** (checked by ESL
 | `N8N_JWT_SECRET`     | Local Compose | Must match Convex `N8N_JWT_SECRET`.              |
 | `N8N_SERVICE_TOKEN`  | Local Compose | Must match Convex `N8N_SERVICE_TOKEN`.           |
 
-## Security Posture Summary
+---
+
+## Security & Data-Minimization Decisions
+
+### Access Control & Hardening
 
 - **Convex-Authoritative RBAC:** Platform `role` (`user` | `admin`) and display-only `trustedLender` live exclusively in Convex `users`. Role promotion is restricted to an internal Convex mutation (`internal.users.mutations.setUserRole`) invoked via CLI/dashboard — zero privilege-escalation UI.
-- **Centralized Guards & Allow-Listed DTOs:** Every Convex query and mutation enforces `requireIdentity`, `requireRole("admin")`, `requireListingLender`, or `requireLoanParticipant`, projecting strict surface-specific DTOs (Public `/` exposes zero `Lender` identity or `storageId`; non-`Admin` users never see another `User`'s `email`, `role`, `externalId`, or `lastError`).
-- **Sanitized Image Pipeline:** Uploads pass through Clerk-authenticated `POST /api/uploads/listing-image` (5 MB max, raster-only JPEG/PNG/WebP, SVG rejected, `sharp` re-encoding to WebP with `limitInputPixels: 40_000_000` stripping all EXIF/GPS/XMP) plus Convex ownership checks and rate limiting (10 uploads/min, max 10 pending per `User`).
+- **Centralized Server Guards:** Every Convex query and mutation enforces `requireIdentity`, `requireRole("admin")`, `requireListingLender`, or `requireLoanParticipant`.
+- **Sanitized Image Pipeline:** Uploads pass through Clerk-authenticated `POST /api/uploads/listing-image` (5 MB max, raster-only JPEG/PNG/WebP, SVG rejected, `sharp` re-encoding to WebP with `limitInputPixels: 40_000_000` stripping all **EXIF/GPS/XMP** metadata) plus Convex ownership checks and rate limiting (10 uploads/min, max 10 pending per `User`).
 - **Hardened HTTP & Container:** Middleware sets `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy`, `Permissions-Policy`, HSTS (HTTPS prod), and a runtime-derived CSP. The standalone container runs as non-root `USER 10001` on a read-only root filesystem with `cap_drop: [ALL]` and `no-new-privileges:true`.
 - **Bidirectional Automation Security:** Convex → n8n signs 60s HS256 JWTs binding `jti` and `bodySha256`; n8n → Convex authenticates via constant-time `X-N8N-Service-Token` with `PREVIOUS` rotation and `X-Idempotency-Key`.
-- **Auditability & Zero-PII Telemetry:** Sensitive mutations write atomic non-PII `Audit Log` entries; structured logs and runtime-optional Sentry (`sendDefaultPii: false`) scrub emails, cookies, JWTs, and auth headers via `src/domain/redaction.ts`.
 
-## Retention & Data Lifecycle Matrix
+### Data Minimization & Lifecycle
+
+- **Surface-Specific Allow-Listed DTOs:** Queries explicitly project only the fields needed per caller surface — Public `/` exposes zero `Lender` identity or `storageId`; non-`Admin` users never receive another `User`'s `email`, `role`, `externalId`, or internal `lastError`.
+- **Minimal Automation Payloads & Zero-PII Observability:** n8n webhooks receive only the exact fields required to render the email; Workflow 3 error alerts strip borrower/lender PII; structured logs and runtime-optional Sentry (`sendDefaultPii: false`) scrub emails, cookies, JWTs, and auth headers via `src/domain/redaction.ts`.
+- **Audited Governance:** Sensitive mutations write atomic, non-PII `Audit Log` entries.
 
 | Data / Table                                        | Policy                                                        | Mechanism & Schedule                                                                                                                                                            |
 | --------------------------------------------------- | ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -142,7 +193,20 @@ LendLoop enforces **zero `NEXT_PUBLIC_*` build-time env baking** (checked by ESL
 | Terminal `loans`                                    | Retained indefinitely for counterparty history                | Immutable after `returned` / `declined` / `cancelled`                                                                                                                           |
 | Deleted `users` (`user.deleted` webhook)            | Anonymized tombstone retained indefinitely                    | `displayName: "Deleted User"`, `email: ""`, `externalId: "deleted:<id>"`, `trustedLender: false`; archives owned `Listing`s, deletes photos, cancels/declines `pending` `Loan`s |
 
-## Testing & Verification Commands
+---
+
+## Running in Production: What I Would Change
+
+1. **Multi-Account AWS Organizations & IaC:** Split `dev`/`qa`/`staging` and `prod` into separate AWS accounts managed via Terraform or AWS CDK with drift detection and automated policy checks.
+2. **Asymmetric Convex ↔ n8n Auth:** Upgrade HS256 shared secrets to short-lived RS256/ES256 JWTs verified against a rotating JWKS endpoint (or mTLS) so compromise of one side cannot mint tokens for the other.
+3. **API-Based Transactional Email:** Replace SMTP with AWS SES, Postmark, or Resend using provider idempotency tokens, bounce and complaint webhooks, and verified SPF/DKIM/DMARC records.
+4. **Dedicated Production n8n Cluster:** Isolate `prod` automation on a dedicated n8n deployment in queue mode (PostgreSQL + Redis) with dead-letter alerting and execution retention caps.
+5. **AWS S3 + CloudFront OAC for Images:** Swap the `convex/listings/images.ts` storage seam from Convex `_storage` to S3 + CloudFront Origin Access Control for CDN caching, private signed URLs, and lifecycle tiering.
+6. **Centralized SIEM & Automated Secret Rotation:** Ship structured JSON logs and CloudTrail events to a central SIEM and automate secret rotation with AWS Secrets Manager.
+
+---
+
+## Testing & Verification
 
 | Command                | Scope                                                                                                                                                                                                                     |
 | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -154,11 +218,18 @@ LendLoop enforces **zero `NEXT_PUBLIC_*` build-time env baking** (checked by ESL
 | `pnpm test:e2e:golden` | Authenticated golden-path Playwright E2E (sign-in → create `Listing` with sanitized photo → request `Loan` as `Borrower` → approve as `Lender` → verify Mailpit notification) against live Clerk test keys + Convex `dev` |
 | `pnpm check:workflows` | Verifies exported n8n JSON files contain zero real secrets, URLs, or credential IDs                                                                                                                                       |
 
-## Day-2 Production Upgrades
+---
 
-1. **Multi-Account AWS Organizations & IaC:** Split `dev`/`qa`/`staging` and `prod` into separate AWS accounts managed via Terraform or AWS CDK with drift detection.
-2. **Asymmetric Convex ↔ n8n Auth:** Upgrade HS256 shared secrets to short-lived RS256/ES256 JWTs verified against a rotating JWKS endpoint (or mTLS).
-3. **API-Based Transactional Email:** Replace SMTP with AWS SES, Postmark, or Resend using provider idempotency tokens, bounce and complaint webhooks, and verified SPF/DKIM/DMARC records.
-4. **Dedicated Production n8n Instance:** Isolate `prod` automation on a dedicated n8n deployment in queue mode (PostgreSQL + Redis) with dead-letter alerting.
-5. **AWS S3 + CloudFront OAC for Images:** Swap the `convex/listings/images.ts` storage seam from Convex `_storage` to S3 + CloudFront Origin Access Control for CDN caching and lifecycle tiering.
-6. **Centralized SIEM & Automated Secret Rotation:** Ship structured JSON logs and CloudTrail events to a central SIEM and automate SSM secret rotation with AWS Secrets Manager.
+## Documentation & ADRs
+
+- [GLOSSARY.md](GLOSSARY.md) — Canonical ubiquitous language (`User`, `Lender`, `Borrower`, `Admin`, `Trusted Lender`, `Listing`, `Loan`, `Overdue`, `Automation Activity`, `Audit Log`).
+- [CODING_STANDARDS.md](CODING_STANDARDS.md) — Engineering and security standards.
+- [docs/n8n-workflows.md](docs/n8n-workflows.md) — n8n workflow architecture, credential setup, rotation, and troubleshooting.
+- [docs/aws-setup-runbook.md](docs/aws-setup-runbook.md) — AWS setup and operations runbook (`ap-southeast-2` ECR, OIDC, Amazon ECS Express Mode, SSM secrets, CloudWatch, Budgets, and zero-rebuild rollback).
+- Architecture Decision Records:
+  - [ADR-0001: Modular Monolith & Convex Seams](docs/adr/0001-modular-monolith-and-convex-seams.md)
+  - [ADR-0002: Convex-Authoritative RBAC & Dual-Path Clerk Sync](docs/adr/0002-convex-authoritative-rbac-and-dual-path-clerk-sync.md)
+  - [ADR-0003: Sanitized Convex `_storage` Image Pipeline](docs/adr/0003-sanitized-convex-storage-image-pipeline.md)
+  - [ADR-0004: Bidirectional n8n JWT & Service-Token Contract](docs/adr/0004-bidirectional-n8n-jwt-and-service-token-contract.md)
+  - [ADR-0005: Build-Once Container & Runtime Configuration](docs/adr/0005-build-once-container-and-runtime-config.md)
+  - [ADR-0006: Lean ECR & App Runner Digest Promotion](docs/adr/0006-lean-ecr-app-runner-digest-promotion.md)
