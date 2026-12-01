@@ -58,7 +58,7 @@
     "convex-test": "^0.0.73",
     "eslint": "^10.15.0",
     "eslint-config-next": "^16.4.6",
-    "postcss": "^8.5.33",
+    "postcss": "^8.5.34",
     "prettier": "^3.10.1",
     "prettier-plugin-tailwindcss": "^0.8.1",
     "tailwindcss": "^4.3.5",
