@@ -29,7 +29,7 @@
   "dependencies": {
     "@clerk/nextjs": "^7.10.7",
     "@convex-dev/rate-limiter": "^0.4.3",
-    "@hookform/resolvers": "^7.0.8",
+    "@hookform/resolvers": "^7.0.9",
     "@radix-ui/react-slot": "^1.5.0",
     "@sentry/nextjs": "^11.17.0",
     "class-variance-authority": "^0.7.1",
