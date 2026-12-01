@@ -27,7 +27,7 @@
     "check": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm check:workflows && pnpm test"
   },
   "dependencies": {
-    "@clerk/nextjs": "^7.10.7",
+    "@clerk/nextjs": "^7.10.10",
     "@convex-dev/rate-limiter": "^0.4.3",
     "@hookform/resolvers": "^7.0.8",
     "@radix-ui/react-slot": "^1.5.0",
