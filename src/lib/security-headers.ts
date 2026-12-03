@@ -148,3 +148,32 @@ export function buildSecurityHeaders(
 
   return headers;
 }
+
+let cachedProductionHttpHeaders: Record<string, string> | null = null;
+let cachedProductionHttpsHeaders: Record<string, string> | null = null;
+
+/**
+ * Returns OWASP security headers and runtime-derived CSP for `process.env`.
+ * Memoized per-process in production (keyed by `isHttpsRequest`) because container env vars
+ * are immutable after boot; uncached in development and test environments.
+ */
+export function getSecurityHeaders(options: SecurityHeadersOptions = {}): Record<string, string> {
+  if (process.env.NODE_ENV !== "production") {
+    return buildSecurityHeaders(process.env, options);
+  }
+  if (options.isHttpsRequest) {
+    if (cachedProductionHttpsHeaders === null) {
+      cachedProductionHttpsHeaders = buildSecurityHeaders(process.env, { isHttpsRequest: true });
+    }
+    return cachedProductionHttpsHeaders;
+  }
+  if (cachedProductionHttpHeaders === null) {
+    cachedProductionHttpHeaders = buildSecurityHeaders(process.env, { isHttpsRequest: false });
+  }
+  return cachedProductionHttpHeaders;
+}
+
+export function resetSecurityHeadersCache(): void {
+  cachedProductionHttpHeaders = null;
+  cachedProductionHttpsHeaders = null;
+}

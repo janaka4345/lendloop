@@ -10,10 +10,7 @@ import {
   MAX_IMAGE_UPLOAD_BYTES,
   sanitizeListingImageBuffer,
 } from "@/lib/image-sanitization";
-import { validateRuntimeConfig } from "@/lib/runtime-config";
-
-export const runtime = "nodejs";
-export const dynamic = "force-dynamic";
+import { getRuntimeConfig } from "@/lib/runtime-config";
 
 function mapConvexErrorStatus(code: AppErrorData["code"]): number {
   switch (code) {
@@ -51,7 +48,7 @@ export async function POST(request: Request): Promise<NextResponse> {
     return jsonNoStore({ error: "Unable to authenticate upload session." }, 401);
   }
 
-  const configResult = validateRuntimeConfig(process.env);
+  const configResult = getRuntimeConfig();
   if (!configResult.ok) {
     return jsonNoStore({ error: "Server storage configuration is unavailable." }, 503);
   }

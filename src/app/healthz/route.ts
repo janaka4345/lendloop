@@ -1,8 +1,7 @@
-import { NextResponse } from "next/server";
-
-export const dynamic = "force-dynamic";
+import { connection, NextResponse } from "next/server";
 
 export async function GET(): Promise<NextResponse> {
+  await connection();
   return NextResponse.json(
     { status: "ok" },
     {

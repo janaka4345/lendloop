@@ -88,4 +88,71 @@ describe("Next.js Clerk auth proxy and protected deep-link redirects", () => {
     expect(response.headers.get("x-frame-options")).toBe("DENY");
     vi.doUnmock("@clerk/nextjs/server");
   });
+
+  it("bypasses clerkMiddleware completely for /healthz, /readyz, and /api/config even with real Clerk keys", async () => {
+    process.env.CLERK_PUBLISHABLE_KEY = `pk_test_${Buffer.from("clerk.example.com$").toString("base64")}`;
+    const clerkInvocationSpy = vi.fn();
+    vi.doMock("@clerk/nextjs/server", async (importOriginal) => {
+      const actual = await importOriginal<typeof import("@clerk/nextjs/server")>();
+      return {
+        ...actual,
+        clerkMiddleware: () => clerkInvocationSpy,
+      };
+    });
+
+    const { proxy } = await import("@/proxy");
+    for (const path of ["/healthz", "/readyz", "/api/config"]) {
+      const request = new NextRequest(`http://localhost:3000${path}`);
+      const response = await proxy(request, createFakeEvent());
+      expect(response.status).toBe(200);
+      expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+    }
+    expect(clerkInvocationSpy).not.toHaveBeenCalled();
+    vi.doUnmock("@clerk/nextjs/server");
+  });
+
+  it("skips auth() on /sign-in and /sign-up even when Clerk middleware runs", async () => {
+    process.env.CLERK_PUBLISHABLE_KEY = `pk_test_${Buffer.from("clerk.example.com$").toString("base64")}`;
+    const authSpy = vi.fn(async () => ({ userId: null }));
+    vi.doMock("@clerk/nextjs/server", async (importOriginal) => {
+      const actual = await importOriginal<typeof import("@clerk/nextjs/server")>();
+      return {
+        ...actual,
+        clerkMiddleware:
+          (
+            handler: (
+              auth: () => Promise<{ userId: string | null }>,
+              req: NextRequest,
+            ) => Promise<Response>,
+          ) =>
+          (req: NextRequest) =>
+            handler(authSpy, req),
+      };
+    });
+
+    const { proxy } = await import("@/proxy");
+    for (const path of ["/sign-in", "/sign-up"]) {
+      const request = new NextRequest(`http://localhost:3000${path}`);
+      const response = await proxy(request, createFakeEvent());
+      expect(response.status).toBe(200);
+      expect(response.headers.get("x-frame-options")).toBe("DENY");
+    }
+    expect(authSpy).not.toHaveBeenCalled();
+    vi.doUnmock("@clerk/nextjs/server");
+  });
+
+  it("excludes static asset extensions from the proxy matcher", async () => {
+    const { config } = await import("@/proxy");
+    const matcherPattern = config.matcher[0];
+    expect(matcherPattern).toBeDefined();
+    const regex = new RegExp(`^${matcherPattern}$`);
+
+    expect(regex.test("/listings")).toBe(true);
+    expect(regex.test("/healthz")).toBe(true);
+    expect(regex.test("/logo.svg")).toBe(false);
+    expect(regex.test("/images/tool.webp")).toBe(false);
+    expect(regex.test("/robots.txt")).toBe(false);
+    expect(regex.test("/sitemap.xml")).toBe(false);
+    expect(regex.test("/_next/static/chunks/main.js")).toBe(false);
+  });
 });
